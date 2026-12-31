@@ -77,8 +77,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun importCsv(rows: List<ImportRow>, skipDuplicates: Boolean): ImportReport =
         repository.importCsv(rows, skipDuplicates)
 
-    fun setRange(start: LocalDate, end: LocalDate) =
-        settingsStore.setRange(start.toEpochDay(), end.toEpochDay())
+    fun setRange(range: com.lo.minimal.domain.DateRange) =
+        settingsStore.setRange(range.start.toEpochDay(), range.end.toEpochDay())
 
     fun setCurrency(code: String) = settingsStore.setCurrency(code)
     fun setAppearance(appearance: Appearance) = settingsStore.setAppearance(appearance)
