@@ -18,6 +18,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
@@ -31,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,8 +50,12 @@ import com.lo.minimal.data.Appearance
 import com.lo.minimal.data.CategoryEntity
 import com.lo.minimal.data.SettingsStore
 import com.lo.minimal.domain.Csv
+import com.lo.minimal.domain.CsvImport
+import com.lo.minimal.domain.CsvParseResult
 import com.lo.minimal.domain.ExpenseRecord
 import com.lo.minimal.domain.ExportScope
+import com.lo.minimal.domain.ImportReport
+import com.lo.minimal.domain.ImportRow
 import com.lo.minimal.domain.Money
 import com.lo.minimal.util.CsvExport
 import java.time.LocalDate
@@ -69,6 +75,7 @@ fun SettingsScreen(
     onDeleteCategory: (CategoryEntity, (String?) -> Unit) -> Unit,
     onBuildBackupJson: suspend () -> String,
     onRestoreBackupJson: suspend (String, Boolean) -> Int,
+    onImportCsv: suspend (List<ImportRow>, Boolean) -> ImportReport,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -90,6 +97,41 @@ fun SettingsScreen(
             if (ok) CsvExport.share(context, pending.first, pending.second)
         }
         pendingCsv = null
+    }
+
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var importPreview by remember { mutableStateOf<CsvParseResult?>(null) }
+    var importBusy by remember { mutableStateOf(false) }
+
+    val openDocument = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        importBusy = true
+        scope.launch {
+            try {
+                val text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        input.readBytes().toString(Charsets.UTF_8)
+                    }
+                }
+                if (text.isNullOrBlank()) {
+                    Toast.makeText(context, "That file is empty.", Toast.LENGTH_SHORT).show()
+                } else {
+                    val result = CsvImport.parse(text)
+                    if (result.totalRows == 0) {
+                        Toast.makeText(context, "No expense rows found in that file.",
+                            Toast.LENGTH_SHORT).show()
+                    } else {
+                        importPreview = result
+                    }
+                }
+            } catch (e: Exception) {
+                Toast.makeText(context, "Could not read that file.", Toast.LENGTH_SHORT).show()
+            } finally {
+                importBusy = false
+            }
+        }
     }
 
     fun prepareExport(): Pair<String, String> {
@@ -209,6 +251,29 @@ fun SettingsScreen(
             }
         }
 
+        Spacer(Modifier.height(28.dp))
+        Text("Import CSV", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Import expenses from a CSV file with columns Date, Amount, Category, Note. " +
+                "Files exported by Minimal work as they are. " +
+                "New categories are created automatically.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(16.dp))
+        OutlinedButton(
+            onClick = {
+                openDocument.launch(arrayOf("text/csv", "text/comma-separated-values", "text/*", "*/*"))
+            },
+            enabled = !importBusy,
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+        ) {
+            Icon(Icons.Outlined.FileUpload, contentDescription = null)
+            Spacer(Modifier.padding(horizontal = 4.dp))
+            Text(if (importBusy) "Reading file..." else "Import CSV")
+        }
+
         SectionTitle("Google Drive")
         DriveSection(
             records = records,
@@ -242,7 +307,7 @@ fun SettingsScreen(
 
         SectionTitle("About")
         Text("Minimal", style = MaterialTheme.typography.bodyLarge)
-        Text("Version 1.0.0", style = MaterialTheme.typography.bodyMedium,
+        Text("Version 1.1.0", style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(8.dp))
         Text(
@@ -252,6 +317,143 @@ fun SettingsScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(48.dp))
+    }
+
+    importPreview?.let { preview ->
+        var skipDuplicates by remember { mutableStateOf(true) }
+        val duplicateCount = remember(preview, records) {
+            CsvImport.planImport(preview.rows, records, skipDuplicates = true).skippedDuplicates
+        }
+        val newCategories = remember(preview, categories) {
+            CsvImport.resolveCategories(preview.rows, categories.map { it.name }).second
+        }
+        AlertDialog(
+            onDismissRequest = { if (!importBusy) importPreview = null },
+            title = { Text("Import CSV") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        "${preview.totalRows} row(s) found. " +
+                            "${preview.validCount} valid, ${preview.invalidCount} invalid.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    if (preview.validCount > 0) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Total ${Money.format(preview.totalCents, currency)}" +
+                                if (preview.earliestDate != null) {
+                                    "  ·  ${preview.earliestDate} to ${preview.latestDate}"
+                                } else "",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        preview.rows.take(5).forEach { row ->
+                            Text(
+                                "${row.date}  ${Money.format(row.amountCents, currency)}  " +
+                                    row.categoryName +
+                                    if (row.note.isNotBlank()) "  ${row.note}" else "",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                        if (preview.validCount > 5) {
+                            Text(
+                                "and ${preview.validCount - 5} more",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (newCategories.isNotEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            "New categories will be created: ${newCategories.joinToString(", ")}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (preview.invalidCount > 0) {
+                        Spacer(Modifier.height(12.dp))
+                        preview.invalidRows.take(5).forEach { invalid ->
+                            Text(
+                                "Line ${invalid.lineNumber}: ${invalid.reason}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        if (preview.invalidCount > 5) {
+                            Text(
+                                "and ${preview.invalidCount - 5} more invalid row(s) will be ignored",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Skip duplicates", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                if (duplicateCount > 0) {
+                                    "$duplicateCount row(s) already exist"
+                                } else {
+                                    "Same date, amount, category and note"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = skipDuplicates,
+                            onCheckedChange = { skipDuplicates = it },
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = preview.validCount > 0 && !importBusy,
+                    onClick = {
+                        importBusy = true
+                        scope.launch {
+                            try {
+                                val report = onImportCsv(preview.rows, skipDuplicates)
+                                importPreview = null
+                                val message = buildString {
+                                    append("Imported ${report.imported} record(s).")
+                                    if (report.skippedDuplicates > 0) {
+                                        append(" Skipped ${report.skippedDuplicates} duplicate(s).")
+                                    }
+                                    if (preview.invalidCount > 0) {
+                                        append(" Ignored ${preview.invalidCount} invalid row(s).")
+                                    }
+                                    if (report.createdCategories.isNotEmpty()) {
+                                        append(" Created ${report.createdCategories.size} new category(ies).")
+                                    }
+                                }
+                                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                            } catch (e: Exception) {
+                                Toast.makeText(
+                                    context,
+                                    "Import failed. Nothing was changed.",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            } finally {
+                                importBusy = false
+                            }
+                        }
+                    },
+                ) { Text(if (importBusy) "Importing..." else "Import") }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !importBusy,
+                    onClick = { importPreview = null },
+                ) { Text("Cancel") }
+            },
+        )
     }
 
     renameTarget?.let { target ->

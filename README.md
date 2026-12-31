@@ -7,7 +7,7 @@ Open the app, enter an amount, choose a category, save.
 - Expense only. No income, accounts, payment methods, or transfers.
 - No login. No cloud sync. All data stays on your phone (Room database).
 - Monthly and yearly overview, history, and statistics.
-- Full CSV export (all records, monthly, or yearly).
+- Full CSV export (all records, monthly, or yearly) and CSV import with preview.
 - Optional Google Drive backup, only if you connect it.
 - Light / Dark / System appearance. English UI. Black, white, gray.
 
@@ -52,7 +52,7 @@ artifact. Pushing a tag like `v1.0.0` also publishes the APK to GitHub Releases.
   Miscellaneous, Personal Care, Transportation, Travel. Custom categories can
   be added and renamed; a category with records cannot be deleted.
 - **Settings** — currency (TWD default, USD, JPY, KRW, EUR, HKD), appearance,
-  CSV export, record count, Google Drive backup, about.
+  CSV export and import, record count, Google Drive backup, about.
 
 ## CSV export
 
@@ -64,6 +64,32 @@ Settings → Export CSV → All Records / Monthly / Yearly.
 - Saved through Android's Storage Access Framework, then offered via the
   native share sheet. File names: `Expenses_All_Records.csv`,
   `Expenses_2026-12.csv`, `Expenses_2026.csv`.
+
+## CSV import
+
+Settings → Import CSV → choose a file. A preview shows valid and invalid
+rows, the total amount and date range before anything is imported.
+
+- Same format as export: `Date,Amount,Category,Note`, for example:
+
+  ```csv
+  Date,Amount,Category,Note
+  2026-12-01,120,Food,Lunch
+  2026-12-02,850,Transportation,Taxi
+  ```
+
+- A file exported by Minimal imports back as it is. The header is optional;
+  when present, columns may be in any order. UTF-8 with or without BOM,
+  RFC 4180 quoting (commas, quotes and newlines inside fields), `YYYY-MM-DD`
+  or `YYYY/MM/DD` dates, and amounts with thousands separators or currency
+  symbols are accepted.
+- Invalid rows (bad date, bad amount, missing category) are listed in the
+  preview and ignored. Unknown categories are created automatically;
+  existing categories are matched case-insensitively.
+- **Skip duplicates** is on by default: rows with the same date, amount,
+  category and note as an existing record (or an earlier row in the file)
+  are skipped. After importing, the app reports imported, skipped and
+  invalid counts.
 
 ## Google Drive backup (optional)
 

@@ -175,6 +175,7 @@ fun MinimalApp(viewModel: MainViewModel = viewModel()) {
                             onDeleteCategory = viewModel::deleteCategory,
                             onBuildBackupJson = viewModel::buildBackupJson,
                             onRestoreBackupJson = viewModel::restoreBackupJson,
+                            onImportCsv = viewModel::importCsv,
                             onBack = { navController.popBackStack() },
                         )
                     }

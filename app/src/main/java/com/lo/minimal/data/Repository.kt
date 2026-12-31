@@ -3,8 +3,12 @@ package com.lo.minimal.data
 import com.lo.minimal.domain.BackupCategory
 import com.lo.minimal.domain.BackupData
 import com.lo.minimal.domain.BackupExpense
+import androidx.room.withTransaction
 import com.lo.minimal.domain.CategoryRules
+import com.lo.minimal.domain.CsvImport
 import com.lo.minimal.domain.ExpenseRecord
+import com.lo.minimal.domain.ImportReport
+import com.lo.minimal.domain.ImportRow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -137,6 +141,58 @@ class ExpenseRepository(private val db: MinimalDatabase) {
         }
         return imported
     }
+
+    /**
+     * Import parsed CSV rows in one transaction. Unknown categories are
+     * auto-created as custom categories; existing categories are matched
+     * case-insensitively. When [skipDuplicates] is on, rows matching an
+     * existing record (or an earlier row in the file) on date, amount,
+     * category and note are skipped.
+     */
+    suspend fun importCsv(rows: List<ImportRow>, skipDuplicates: Boolean): ImportReport =
+        db.withTransaction {
+            val existingCategories = categoryDao.getAll()
+            val (_, toCreate) = CsvImport.resolveCategories(
+                rows, existingCategories.map { it.name },
+            )
+            val idByKey = existingCategories
+                .associate { CsvImport.categoryKey(it.name) to it.id }
+                .toMutableMap()
+            for (name in toCreate) {
+                idByKey[CsvImport.categoryKey(name)] = categoryDao.insert(
+                    CategoryEntity(name = name, iconKey = "Custom", sortOrder = 100)
+                )
+            }
+            val existingRecords = expenseDao.observeAll().first().map {
+                ExpenseRecord(
+                    id = it.id,
+                    amountCents = it.amountCents,
+                    date = LocalDate.ofEpochDay(it.dateEpochDay),
+                    categoryName = it.categoryName,
+                    note = it.note,
+                )
+            }
+            val plan = CsvImport.planImport(rows, existingRecords, skipDuplicates)
+            val now = System.currentTimeMillis()
+            for (row in plan.toImport) {
+                val categoryId = idByKey.getValue(CsvImport.categoryKey(row.categoryName))
+                expenseDao.insert(
+                    ExpenseEntity(
+                        amountCents = row.amountCents,
+                        dateEpochDay = row.date.toEpochDay(),
+                        categoryId = categoryId,
+                        note = row.note.trim(),
+                        createdAt = now,
+                        updatedAt = now,
+                    )
+                )
+            }
+            ImportReport(
+                imported = plan.toImport.size,
+                skippedDuplicates = plan.skippedDuplicates,
+                createdCategories = toCreate,
+            )
+        }
 
     /** Returns an error message when deletion is blocked, null on success. */
     suspend fun deleteCategory(category: CategoryEntity): String? {

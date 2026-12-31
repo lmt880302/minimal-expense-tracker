@@ -11,6 +11,8 @@ import com.lo.minimal.data.ExpenseWithCategory
 import com.lo.minimal.data.MinimalDatabase
 import com.lo.minimal.data.SettingsStore
 import com.lo.minimal.domain.ExpenseRecord
+import com.lo.minimal.domain.ImportReport
+import com.lo.minimal.domain.ImportRow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -71,6 +73,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         runCatching { settingsStore.setAppearance(Appearance.valueOf(data.appearance)) }
         return imported
     }
+
+    suspend fun importCsv(rows: List<ImportRow>, skipDuplicates: Boolean): ImportReport =
+        repository.importCsv(rows, skipDuplicates)
 
     fun setCurrency(code: String) = settingsStore.setCurrency(code)
     fun setAppearance(appearance: Appearance) = settingsStore.setAppearance(appearance)
