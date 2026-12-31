@@ -1,0 +1,14 @@
+*.iml
+.gradle/
+local.properties
+/.idea/
+.DS_Store
+/build/
+/app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+# Note: debug.keystore is committed on purpose (stable debug SHA-1 for
+# Google Drive OAuth). Never commit a release keystore.
