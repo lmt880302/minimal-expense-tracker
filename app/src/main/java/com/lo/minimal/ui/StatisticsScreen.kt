@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import com.lo.minimal.domain.Aggregation
 import com.lo.minimal.domain.CategoryTotal
+import com.lo.minimal.domain.DateRange
 import com.lo.minimal.domain.ExpenseRecord
 import com.lo.minimal.domain.Money
 import java.time.LocalDate
@@ -42,7 +43,12 @@ import java.util.Locale
 import kotlin.math.max
 
 @Composable
-fun StatisticsScreen(records: List<ExpenseRecord>, currency: String) {
+fun StatisticsScreen(
+    records: List<ExpenseRecord>,
+    currency: String,
+    range: DateRange,
+    onRangeChange: (DateRange) -> Unit,
+) {
     var mode by remember { mutableStateOf(PeriodMode.MONTHLY) }
     var month by remember { mutableStateOf(YearMonth.now()) }
     var year by remember { mutableIntStateOf(LocalDate.now().year) }
@@ -53,7 +59,7 @@ fun StatisticsScreen(records: List<ExpenseRecord>, currency: String) {
         Spacer(Modifier.height(16.dp))
         Text("Statistics", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(20.dp))
-        PeriodToggle(mode, { mode = it })
+        PeriodToggle(mode, { mode = it }, includeRange = true)
         Spacer(Modifier.height(16.dp))
 
         if (mode == PeriodMode.MONTHLY) {
@@ -66,6 +72,31 @@ fun StatisticsScreen(records: List<ExpenseRecord>, currency: String) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(28.dp))
             if (summary.byCategory.isEmpty()) EmptyState("No expenses this month.")
+            else {
+                DonutChart(summary.byCategory, summary.totalCents)
+                Spacer(Modifier.height(28.dp))
+                CategoryBars(summary.byCategory, summary.totalCents, currency)
+            }
+        } else if (mode == PeriodMode.RANGE) {
+            val summary = Aggregation.rangeSummary(records, range)
+            RangeSelector(
+                range = range,
+                earliest = records.minOfOrNull { it.date },
+                latest = records.maxOfOrNull { it.date },
+                onRangeChange = onRangeChange,
+            )
+            Spacer(Modifier.height(20.dp))
+            Text(Money.format(summary.totalCents, currency), style = MaterialTheme.typography.displayLarge)
+            Text("Total spending", style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(24.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                StatBlock("Records", summary.count.toString())
+                StatBlock("Days", summary.range.days.toString())
+                StatBlock("Daily Average", Money.format(summary.dailyAverageCents, currency))
+            }
+            Spacer(Modifier.height(28.dp))
+            if (summary.byCategory.isEmpty()) EmptyState("No expenses in this range.")
             else {
                 DonutChart(summary.byCategory, summary.totalCents)
                 Spacer(Modifier.height(28.dp))

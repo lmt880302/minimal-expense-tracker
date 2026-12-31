@@ -61,7 +61,7 @@ fun ExpenseEditScreen(
     onAddCategory: (String) -> Unit,
 ) {
     var amountText by remember(existing?.id) {
-        mutableStateOf(existing?.let { Money.centsToInput(it.amountCents) } ?: "")
+        mutableStateOf(existing?.let { Money.centsToInput(it.amountCents, currency) } ?: "")
     }
     var date by remember(existing?.id) {
         mutableStateOf(existing?.let { LocalDate.ofEpochDay(it.dateEpochDay) } ?: LocalDate.now())
@@ -97,10 +97,26 @@ fun ExpenseEditScreen(
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = amountText,
-            onValueChange = { amountText = it; amountError = null },
+            onValueChange = { input ->
+                // Zero-decimal currencies (TWD/JPY/KRW) accept integers only;
+                // others allow one decimal point with up to two decimals.
+                amountText = if (Money.fractionDigits(currency) == 0) {
+                    input.filter { it.isDigit() }
+                } else {
+                    val cleaned = input.filter { it.isDigit() || it == '.' }
+                    val dot = cleaned.indexOf('.')
+                    if (dot < 0) cleaned
+                    else cleaned.substring(0, dot + 1) +
+                        cleaned.substring(dot + 1).replace(".", "").take(2)
+                }
+                amountError = null
+            },
             placeholder = { Text("0") },
             prefix = { Text(Money.symbol(currency) + " ") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = if (Money.fractionDigits(currency) == 0)
+                    KeyboardType.Number else KeyboardType.Decimal
+            ),
             isError = amountError != null,
             supportingText = { amountError?.let { Text(it) } },
             textStyle = MaterialTheme.typography.headlineMedium,
@@ -155,7 +171,7 @@ fun ExpenseEditScreen(
         Spacer(Modifier.weight(1f))
         Button(
             onClick = {
-                val cents = Money.parseToCents(amountText)
+                val cents = Money.parseToCents(amountText, currency)
                 when {
                     cents == null -> amountError = "Enter a valid amount greater than 0."
                     categoryId == 0L -> amountError = "Choose a category."

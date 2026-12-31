@@ -38,7 +38,11 @@ import com.lo.minimal.ui.MinimalTheme
 import com.lo.minimal.ui.OverviewScreen
 import com.lo.minimal.ui.SettingsScreen
 import com.lo.minimal.ui.StatisticsScreen
+import com.lo.minimal.domain.DateRange
+import com.lo.minimal.domain.RangePreset
+import com.lo.minimal.domain.RangePresets
 import com.lo.minimal.viewmodel.MainViewModel
+import java.time.LocalDate
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -58,6 +62,13 @@ fun MinimalApp(viewModel: MainViewModel = viewModel()) {
     val records by viewModel.records.collectAsStateWithLifecycle()
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val recordCount by viewModel.recordCount.collectAsStateWithLifecycle()
+    val range = run {
+        val start = settings.rangeStartEpochDay?.let { LocalDate.ofEpochDay(it) }
+        val end = settings.rangeEndEpochDay?.let { LocalDate.ofEpochDay(it) }
+        if (start != null && end != null) DateRange.of(start, end)
+            ?: RangePresets.range(RangePreset.LAST_30_DAYS, LocalDate.now())
+        else RangePresets.range(RangePreset.LAST_30_DAYS, LocalDate.now())
+    }
 
     MinimalTheme(settings.appearance) {
         val navController = rememberNavController()
@@ -119,12 +130,15 @@ fun MinimalApp(viewModel: MainViewModel = viewModel()) {
                         }
                     }
                     composable("history") {
-                        HistoryScreen(expenses, categories, settings.currencyCode) { id ->
+                        HistoryScreen(
+                            expenses, records, categories, settings.currencyCode,
+                            range, viewModel::setRange,
+                        ) { id ->
                             navController.navigate("edit/$id")
                         }
                     }
                     composable("statistics") {
-                        StatisticsScreen(records, settings.currencyCode)
+                        StatisticsScreen(records, settings.currencyCode, range, viewModel::setRange)
                     }
                     composable("add") {
                         ExpenseEditScreen(
@@ -169,6 +183,8 @@ fun MinimalApp(viewModel: MainViewModel = viewModel()) {
                             categories = categories,
                             currency = settings.currencyCode,
                             appearance = settings.appearance,
+                            range = range,
+                            onRangeChange = viewModel::setRange,
                             onCurrencyChange = viewModel::setCurrency,
                             onAppearanceChange = viewModel::setAppearance,
                             onRenameCategory = viewModel::renameCategory,

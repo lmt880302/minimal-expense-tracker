@@ -5,6 +5,7 @@ import java.math.RoundingMode
 import java.text.NumberFormat
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.temporal.ChronoUnit
 import java.util.Currency
 import java.util.Locale
 
@@ -12,8 +13,9 @@ import java.util.Locale
  * Pure, Android-free domain logic so it can be unit-tested on the JVM.
  *
  * Money is stored as minor units (cents) in a [Long] to avoid floating point
- * errors. For zero-decimal currencies (JPY, KRW) the UI still stores cents
- * internally and formatting rounds for display; CSV exports the exact value.
+ * errors. Zero-decimal currencies (TWD, JPY, KRW) display, accept input and
+ * export as integers rounded half-up; USD, EUR and HKD use two decimals.
+ * Stored values stay precise, so switching currency never loses data.
  */
 data class ExpenseRecord(
     val id: Long,
@@ -24,26 +26,54 @@ data class ExpenseRecord(
 )
 
 object Money {
-    /** Parse user input like "1,200.50" or "120" into cents. Null if invalid or <= 0. */
-    fun parseToCents(input: String): Long? {
+    /** Currencies shown and entered without decimals (Taiwan, Japan, Korea). */
+    private val ZERO_DECIMAL = setOf("TWD", "JPY", "KRW")
+
+    /** Fraction digits for display, input and CSV export per currency. */
+    fun fractionDigits(currencyCode: String): Int =
+        if (currencyCode.uppercase() in ZERO_DECIMAL) 0 else 2
+
+    /**
+     * Parse user input like "1,200.50" or "120" into cents. Null if invalid or <= 0.
+     * Amounts are always stored precisely as cents; for zero-decimal
+     * currencies the value is rounded half-up to a whole unit.
+     */
+    fun parseToCents(input: String, currencyCode: String = "USD"): Long? {
         val cleaned = input.trim().replace(",", "").replace(" ", "")
         if (cleaned.isEmpty()) return null
         val value = try { BigDecimal(cleaned) } catch (e: NumberFormatException) { return null }
         if (value <= BigDecimal.ZERO) return null
-        return value.setScale(2, RoundingMode.HALF_UP).movePointRight(2).toLong()
+        val rounded = value.setScale(fractionDigits(currencyCode), RoundingMode.HALF_UP)
+        if (rounded <= BigDecimal.ZERO) return null
+        return rounded.movePointRight(2).toLong()
     }
 
-    /** Plain decimal string for CSV, e.g. 12000 -> "120", 12050 -> "120.5". */
-    fun centsToPlain(cents: Long): String =
-        BigDecimal(cents).movePointLeft(2).stripTrailingZeros().toPlainString()
+    /**
+     * Plain decimal string for CSV. Without a currency the exact stored
+     * value is written; with one, zero-decimal currencies export integers
+     * (rounded half-up) and others export exactly two decimals.
+     */
+    fun centsToPlain(cents: Long, currencyCode: String? = null): String {
+        val value = BigDecimal(cents).movePointLeft(2)
+        return if (currencyCode == null) {
+            value.stripTrailingZeros().toPlainString()
+        } else {
+            value.setScale(fractionDigits(currencyCode), RoundingMode.HALF_UP).toPlainString()
+        }
+    }
 
-    /** Editable text for an amount field, e.g. 120050 -> "1200.5". */
-    fun centsToInput(cents: Long): String = centsToPlain(cents)
+    /** Editable text for an amount field, rounded to the currency's decimals. */
+    fun centsToInput(cents: Long, currencyCode: String = "USD"): String =
+        if (fractionDigits(currencyCode) == 0) centsToPlain(cents, currencyCode)
+        else BigDecimal(cents).movePointLeft(2).stripTrailingZeros().toPlainString()
 
     fun format(cents: Long, currencyCode: String, locale: Locale = Locale.US): String {
         val format = NumberFormat.getCurrencyInstance(locale)
         format.currency = Currency.getInstance(currencyCode)
-        // TWD/JPY/KRW etc. keep their standard fraction digits from the currency.
+        val digits = fractionDigits(currencyCode)
+        format.minimumFractionDigits = digits
+        format.maximumFractionDigits = digits
+        format.roundingMode = RoundingMode.HALF_UP
         return format.format(BigDecimal(cents).movePointLeft(2))
     }
 
@@ -62,6 +92,61 @@ data class CategoryTotal(val categoryName: String, val totalCents: Long, val cou
         if (totalCents == 0L) 0.0 else this.totalCents.toDouble() / totalCents.toDouble()
 }
 
+/** Inclusive custom date range for queries. Start must not be after end. */
+data class DateRange(val start: LocalDate, val end: LocalDate) {
+    init { require(!start.isAfter(end)) { "Start date must not be after end date." } }
+
+    /** Number of days in the range, both endpoints included (single day = 1). */
+    val days: Long get() = ChronoUnit.DAYS.between(start, end) + 1
+
+    fun contains(date: LocalDate): Boolean = !date.isBefore(start) && !date.isAfter(end)
+
+    companion object {
+        fun isValid(start: LocalDate, end: LocalDate): Boolean = !start.isAfter(end)
+        fun of(start: LocalDate, end: LocalDate): DateRange? =
+            if (isValid(start, end)) DateRange(start, end) else null
+    }
+}
+
+enum class RangePreset(val label: String) {
+    LAST_7_DAYS("Last 7 days"),
+    LAST_30_DAYS("Last 30 days"),
+    THIS_MONTH("This month"),
+    THIS_YEAR("This year"),
+    ALL_TIME("All time"),
+}
+
+object RangePresets {
+    /**
+     * Resolve a preset against [today]. "Last N days" includes today.
+     * All time spans the earliest to the latest record (today when empty),
+     * so future-dated records are included too.
+     */
+    fun range(
+        preset: RangePreset,
+        today: LocalDate,
+        earliest: LocalDate? = null,
+        latest: LocalDate? = null,
+    ): DateRange = when (preset) {
+        RangePreset.LAST_7_DAYS -> DateRange(today.minusDays(6), today)
+        RangePreset.LAST_30_DAYS -> DateRange(today.minusDays(29), today)
+        RangePreset.THIS_MONTH -> DateRange(today.withDayOfMonth(1), YearMonth.from(today).atEndOfMonth())
+        RangePreset.THIS_YEAR -> DateRange(LocalDate.of(today.year, 1, 1), LocalDate.of(today.year, 12, 31))
+        RangePreset.ALL_TIME -> DateRange(
+            earliest ?: today,
+            maxOf(today, latest ?: today),
+        )
+    }
+}
+
+data class RangeSummary(
+    val range: DateRange,
+    val totalCents: Long,
+    val count: Int,
+    val dailyAverageCents: Long,
+    val byCategory: List<CategoryTotal>,
+)
+
 object Aggregation {
     fun summarize(records: List<ExpenseRecord>): PeriodSummary {
         val byCategory = records.groupBy { it.categoryName }
@@ -75,6 +160,21 @@ object Aggregation {
 
     fun inYear(records: List<ExpenseRecord>, year: Int): List<ExpenseRecord> =
         records.filter { it.date.year == year }
+
+    fun inRange(records: List<ExpenseRecord>, range: DateRange): List<ExpenseRecord> =
+        records.filter { range.contains(it.date) }
+
+    /** Summary for a custom range; empty ranges yield zero totals. */
+    fun rangeSummary(records: List<ExpenseRecord>, range: DateRange): RangeSummary {
+        val summary = summarize(inRange(records, range))
+        return RangeSummary(
+            range = range,
+            totalCents = summary.totalCents,
+            count = summary.count,
+            dailyAverageCents = if (range.days == 0L) 0 else summary.totalCents / range.days,
+            byCategory = summary.byCategory,
+        )
+    }
 
     /** Daily average for a month: total / days in month. */
     fun dailyAverageCents(totalCents: Long, month: YearMonth): Long =
@@ -98,23 +198,36 @@ object Aggregation {
     }
 }
 
-enum class ExportScope { ALL, MONTHLY, YEARLY }
+enum class ExportScope { ALL, MONTHLY, YEARLY, RANGE }
 
 object Csv {
     const val HEADER = "Date,Amount,Category,Note"
     const val BOM = "\uFEFF"
 
-    fun fileName(scope: ExportScope, month: YearMonth? = null, year: Int? = null): String = when (scope) {
+    fun fileName(
+        scope: ExportScope,
+        month: YearMonth? = null,
+        year: Int? = null,
+        range: DateRange? = null,
+    ): String = when (scope) {
         ExportScope.ALL -> "Expenses_All_Records.csv"
         ExportScope.MONTHLY -> "Expenses_${month}.csv" // yyyy-MM
         ExportScope.YEARLY -> "Expenses_${year}.csv"
+        ExportScope.RANGE -> "Expenses_${requireNotNull(range).start}_${requireNotNull(range).end}.csv"
     }
 
-    fun filter(records: List<ExpenseRecord>, scope: ExportScope, month: YearMonth? = null, year: Int? = null): List<ExpenseRecord> =
+    fun filter(
+        records: List<ExpenseRecord>,
+        scope: ExportScope,
+        month: YearMonth? = null,
+        year: Int? = null,
+        range: DateRange? = null,
+    ): List<ExpenseRecord> =
         when (scope) {
             ExportScope.ALL -> records
             ExportScope.MONTHLY -> Aggregation.inMonth(records, requireNotNull(month))
             ExportScope.YEARLY -> Aggregation.inYear(records, requireNotNull(year))
+            ExportScope.RANGE -> Aggregation.inRange(records, requireNotNull(range))
         }.sortedWith(compareBy({ it.date }, { it.id }))
 
     /** RFC 4180 field escaping. */
@@ -123,14 +236,18 @@ object Csv {
             "\"" + field.replace("\"", "\"\"") + "\""
         } else field
 
-    /** Full CSV text including UTF-8 BOM, CRLF line endings, sorted old to new. */
-    fun build(records: List<ExpenseRecord>): String {
+    /**
+     * Full CSV text including UTF-8 BOM, CRLF line endings, sorted old to new.
+     * Amounts follow [currencyCode] decimals when given (TWD integer,
+     * USD/EUR two decimals); stored values stay precise internally.
+     */
+    fun build(records: List<ExpenseRecord>, currencyCode: String? = null): String {
         val sorted = records.sortedWith(compareBy({ it.date }, { it.id }))
         val sb = StringBuilder()
         sb.append(BOM).append(HEADER).append("\r\n")
         for (r in sorted) {
             sb.append(r.date.toString()).append(',')
-                .append(Money.centsToPlain(r.amountCents)).append(',')
+                .append(Money.centsToPlain(r.amountCents, currencyCode)).append(',')
                 .append(escape(r.categoryName)).append(',')
                 .append(escape(r.note)).append("\r\n")
         }

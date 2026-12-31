@@ -9,6 +9,9 @@ enum class Appearance { LIGHT, DARK, SYSTEM }
 data class AppSettings(
     val currencyCode: String = "TWD",
     val appearance: Appearance = Appearance.SYSTEM,
+    /** Last selected custom query range as epoch days; null until first chosen. */
+    val rangeStartEpochDay: Long? = null,
+    val rangeEndEpochDay: Long? = null,
 )
 
 /** Lightweight settings backed by SharedPreferences (no extra dependency). */
@@ -23,6 +26,10 @@ class SettingsStore(context: Context) {
         appearance = try {
             Appearance.valueOf(prefs.getString(KEY_APPEARANCE, Appearance.SYSTEM.name) ?: Appearance.SYSTEM.name)
         } catch (e: IllegalArgumentException) { Appearance.SYSTEM },
+        rangeStartEpochDay = prefs.getLong(KEY_RANGE_START, Long.MIN_VALUE)
+            .takeIf { it != Long.MIN_VALUE },
+        rangeEndEpochDay = prefs.getLong(KEY_RANGE_END, Long.MIN_VALUE)
+            .takeIf { it != Long.MIN_VALUE },
     )
 
     fun setCurrency(code: String) {
@@ -35,9 +42,22 @@ class SettingsStore(context: Context) {
         _settings.value = _settings.value.copy(appearance = appearance)
     }
 
+    fun setRange(startEpochDay: Long, endEpochDay: Long) {
+        prefs.edit()
+            .putLong(KEY_RANGE_START, startEpochDay)
+            .putLong(KEY_RANGE_END, endEpochDay)
+            .apply()
+        _settings.value = _settings.value.copy(
+            rangeStartEpochDay = startEpochDay,
+            rangeEndEpochDay = endEpochDay,
+        )
+    }
+
     companion object {
         val CURRENCIES = listOf("TWD", "USD", "JPY", "KRW", "EUR", "HKD")
         private const val KEY_CURRENCY = "currency"
         private const val KEY_APPEARANCE = "appearance"
+        private const val KEY_RANGE_START = "range_start_epoch_day"
+        private const val KEY_RANGE_END = "range_end_epoch_day"
     }
 }

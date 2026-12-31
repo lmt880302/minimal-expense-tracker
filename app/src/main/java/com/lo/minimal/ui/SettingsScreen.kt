@@ -50,6 +50,7 @@ import com.lo.minimal.data.Appearance
 import com.lo.minimal.data.CategoryEntity
 import com.lo.minimal.data.SettingsStore
 import com.lo.minimal.domain.Csv
+import com.lo.minimal.domain.DateRange
 import com.lo.minimal.domain.CsvImport
 import com.lo.minimal.domain.CsvParseResult
 import com.lo.minimal.domain.ExpenseRecord
@@ -69,6 +70,8 @@ fun SettingsScreen(
     categories: List<CategoryEntity>,
     currency: String,
     appearance: Appearance,
+    range: DateRange,
+    onRangeChange: (DateRange) -> Unit,
     onCurrencyChange: (String) -> Unit,
     onAppearanceChange: (Appearance) -> Unit,
     onRenameCategory: (CategoryEntity, String) -> Unit,
@@ -139,13 +142,15 @@ fun SettingsScreen(
             records, exportScope,
             month = if (exportScope == ExportScope.MONTHLY) exportMonth else null,
             year = if (exportScope == ExportScope.YEARLY) exportYear else null,
+            range = if (exportScope == ExportScope.RANGE) range else null,
         )
         val fileName = Csv.fileName(
             exportScope,
             month = if (exportScope == ExportScope.MONTHLY) exportMonth else null,
             year = if (exportScope == ExportScope.YEARLY) exportYear else null,
+            range = if (exportScope == ExportScope.RANGE) range else null,
         )
-        return fileName to Csv.build(filtered)
+        return fileName to Csv.build(filtered, currency)
     }
 
     Column(
@@ -206,6 +211,7 @@ fun SettingsScreen(
             ExportScope.ALL to "All Records",
             ExportScope.MONTHLY to "Monthly",
             ExportScope.YEARLY to "Yearly",
+            ExportScope.RANGE to "Date Range",
         ).forEach { (scope, label) ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 RadioButton(selected = exportScope == scope, onClick = { exportScope = scope })
@@ -223,6 +229,15 @@ fun SettingsScreen(
             PeriodHeader(exportYear.toString(), exportYear == LocalDate.now().year,
                 "Current Year", { exportYear -= 1 }, { exportYear += 1 },
                 { exportYear = LocalDate.now().year })
+        }
+        if (exportScope == ExportScope.RANGE) {
+            Spacer(Modifier.height(12.dp))
+            RangeSelector(
+                range = range,
+                earliest = records.minOfOrNull { it.date },
+                latest = records.maxOfOrNull { it.date },
+                onRangeChange = onRangeChange,
+            )
         }
         Spacer(Modifier.height(16.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -277,6 +292,7 @@ fun SettingsScreen(
         SectionTitle("Google Drive")
         DriveSection(
             records = records,
+            currency = currency,
             onBuildBackupJson = onBuildBackupJson,
             onRestoreBackupJson = onRestoreBackupJson,
         )
@@ -307,7 +323,7 @@ fun SettingsScreen(
 
         SectionTitle("About")
         Text("Minimal", style = MaterialTheme.typography.bodyLarge)
-        Text("Version 1.1.0", style = MaterialTheme.typography.bodyMedium,
+        Text("Version 1.2.0", style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(8.dp))
         Text(
@@ -507,6 +523,7 @@ private fun SectionTitle(title: String) {
 @Composable
 private fun DriveSection(
     records: List<ExpenseRecord>,
+    currency: String,
     onBuildBackupJson: suspend () -> String,
     onRestoreBackupJson: suspend (String, Boolean) -> Int,
 ) {
@@ -532,7 +549,7 @@ private fun DriveSection(
                     }
                     "upload" -> {
                         val json = onBuildBackupJson()
-                        val csv = Csv.build(Csv.filter(records, ExportScope.ALL))
+                        val csv = Csv.build(Csv.filter(records, ExportScope.ALL), currency)
                         lastBackup = manager.uploadBackup(token, json, csv)
                         connected = true
                         status = "Backup uploaded to Google Drive folder Minimal."

@@ -48,22 +48,34 @@ artifact. Pushing a tag like `v1.0.0` also publishes the APK to GitHub Releases.
   search notes, filter by category, month, and year.
 - **Statistics** — donut chart, category bars with percentages, 12-month bar
   chart, tap a month to see its detail.
+- **Date range query** — History and Statistics have a Range mode next to
+  Monthly/Yearly. Pick start and end dates, or use quick presets (Last 7
+  days, Last 30 days, This month, This year, All time). Shows the range
+  total, record count, daily average, category summary with percentages, and
+  the matching records grouped by day, with search and category filter. The
+  last selected range is remembered. Range results export to CSV as
+  `Expenses_YYYY-MM-DD_YYYY-MM-DD.csv` from History or Settings.
 - **Categories** — Bills, Clothing, Entertainment, Family, Food, Healthcare,
   Miscellaneous, Personal Care, Transportation, Travel. Custom categories can
   be added and renamed; a category with records cannot be deleted.
 - **Settings** — currency (TWD default, USD, JPY, KRW, EUR, HKD), appearance,
+  Decimals follow the currency: TWD, JPY and KRW are whole numbers only
+  (integer input, no decimals shown or exported, rounded half-up), while
+  USD, EUR and HKD keep two decimals. Amounts are stored precisely, so
+  switching currency only changes display and input, never the data.
   CSV export and import, record count, Google Drive backup, about.
 
 ## CSV export
 
-Settings → Export CSV → All Records / Monthly / Yearly.
+Settings → Export CSV → All Records / Monthly / Yearly / Date Range.
 
 - Header: `Date,Amount,Category,Note`
 - UTF-8 with BOM (Excel-friendly), RFC 4180 quoting, `YYYY-MM-DD` dates,
   sorted oldest to newest, complete records (not just what is on screen).
 - Saved through Android's Storage Access Framework, then offered via the
   native share sheet. File names: `Expenses_All_Records.csv`,
-  `Expenses_2026-12.csv`, `Expenses_2026.csv`.
+  `Expenses_2026-12.csv`, `Expenses_2026.csv`,
+  `Expenses_2026-12-01_2026-12-31.csv` (date range).
 
 ## CSV import
 
